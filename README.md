@@ -1,164 +1,123 @@
 # Rekan Wicara
 
-Aplikasi seluler untuk latihan pelafalan bagi teman Tuli dan tunarungu yang memilih berlatih bicara.
-Pengguna merekam video wajah dan suara selama 2–3 detik. Aplikasi menampilkan dua indikator,
-**Bibir** dan **Suara**, beserta satu petunjuk yang bisa langsung dicoba lagi. Semua umpan balik
-bersifat visual (warna, ikon, teks) dengan getar sebagai pelengkap. Tidak ada isyarat yang hanya berupa bunyi.
+Rekan Wicara is a mobile app for Deaf and hard-of-hearing people who choose to practice speaking Indonesian.
+The user records a 2.5-second video of their face and voice. A local analysis server compares lip shape and
+voice against the target and returns two separate indicators, Lips and Voice, plus one short hint to try next.
+All feedback is visual (color, icon and text), with optional vibration. Nothing relies on sound.
 
-| | |
-|---|---|
-| **Kategori** | Mobile (React Native / Expo) dengan server analisis FastAPI |
-| **Nama aplikasi** | Rekan Wicara |
-| **Repositori** | https://github.com/ricoaldy-e/rekanwicara |
+Rekan Wicara is a practice aid. It is not a diagnostic tool or therapy, and it does not replace a speech
+therapist or teacher. Results are system estimates for practice, not clinical assessments.
 
-> **Batas produk.** Rekan Wicara adalah alat bantu latihan. Aplikasi ini bukan alat diagnosis,
-> bukan terapi, dan tidak menggantikan terapis wicara atau guru. Hasilnya adalah perkiraan sistem
-> untuk latihan, bukan penilaian klinis.
+## Why
 
-## Daftar isi
+Speech practice usually depends on hearing. A teacher or therapist says whether a sound was right, and the
+learner compares it with what they hear. Between sessions, a Deaf learner has no feedback they can check on
+their own, and speech therapists are not available everywhere.
 
-1. [Tim dan pembagian tugas](#1-tim-dan-pembagian-tugas)
-2. [Latar belakang dan target pengguna](#2-latar-belakang-dan-target-pengguna)
-3. [Solusi dan fitur utama](#3-solusi-dan-fitur-utama)
-4. [Teknologi](#4-teknologi)
-5. [Arsitektur dan alur data](#5-arsitektur-dan-alur-data)
-6. [Instalasi lokal](#6-instalasi-lokal)
-7. [Variabel lingkungan](#7-variabel-lingkungan)
-8. [Akun demonstrasi](#8-akun-demonstrasi)
-9. [Pengujian](#9-pengujian)
-10. [Hasil dan keterbatasan](#10-hasil-dan-keterbatasan)
-11. [Model dan layanan AI di dalam produk](#11-model-dan-layanan-ai-di-dalam-produk)
-12. [Atribusi pihak ketiga](#12-atribusi-pihak-ketiga)
-13. [Struktur repositori dan dokumen](#13-struktur-repositori-dan-dokumen)
-14. [Lisensi](#14-lisensi)
+Rekan Wicara replaces that audio feedback with things the learner can see. For the vowel "u", for example, the
+result screen draws the target lip outline and the user's own lip outline on the same chart, so the learner can
+see that their lips were too wide and not rounded enough. Voice features such as loudness are shown as charts
+and a status instead of a sound.
 
-## 1. Tim dan pembagian tugas
+The app has two kinds of users:
 
-| Anggota | Peran | Tanggung jawab |
-|---|---|---|
-| Rico Aldy Kusuma | Frontend dan pipeline penilaian | Desain antarmuka (Figma) dan implementasinya di aplikasi Expo; sistem desain dan aksesibilitas; pipeline penilaian bibir dan suara (landmark bibir, fitur akustik, kalibrasi, segmentasi, aturan berambang, petunjuk); alat dataset, penyetelan ambang, dan evaluasi; integrasi frontend dengan API v2; dokumentasi |
-| Steven Jonathan Sihombing | Backend dan data | API v2 (katalog, penilaian, instruksi); autentikasi dan penghapusan akun; persistensi Supabase beserta RLS; kata Pendamping (CRUD); video contoh di Storage; integrasi Wav2Vec2 dan pembuat instruksi berbasis LLM |
-| Muhammad Helmi Abdulbaqi | Fondasi aplikasi dan media | Kerangka awal aplikasi Expo; komponen rekam video+audio dan unggah; alat pengumpulan dataset tim; pipeline media awal (FFmpeg, pemeriksaan kualitas rekaman, ekstraksi fitur wajah) |
+- The learner, who practices alone at home between sessions with a teacher or therapist.
+- A companion (family member or teacher), who unlocks a PIN-protected mode to add practice words and manage
+  the account.
 
-Pembagian di atas mengikuti riwayat pengembangan tim. Pekerjaan lintas peran, seperti pengambilan data rekaman dan
-pelabelan silang, dilakukan bersama oleh ketiga anggota.
+## How it works
 
-## 2. Latar belakang dan target pengguna
+1. The user picks an item. Level 1 covers the vowels a, i, u, e and o. Levels 2 and 3 cover eight everyday
+   words (TOLONG, POLISI, API, SAKIT, OBAT, ALAMAT, MAKAN, HAUS) and their syllables.
+2. The app shows a model video and step-by-step instructions, one step per card.
+3. The user records a 2.5-second clip. The app sends it to `POST /v2/analyze` with the user's Supabase token.
+   Uploads are limited to mp4 or mov and 15 MB by default (`MAX_UPLOAD_MB`).
+4. The server verifies the token and uses FFmpeg to extract 16 kHz mono audio and video frames.
+5. A quality check looks for a visible face, audible voice and enough duration. If it fails, the response is
+   `retry` with a hint, and no result is recorded.
+6. MediaPipe Face Landmarker measures lip contour and opening. Parselmouth (Praat) measures intensity, pitch
+   and formants. Wav2Vec2 transcribes the speech so it can be compared with the target text.
+7. Threshold rules in [server/app/config/thresholds.yaml](server/app/config/thresholds.yaml) produce a status
+   for Lips and for Voice: Sesuai (matches), Mendekati (close, Level 1 only) or Belum sesuai (not yet). There
+   is no numeric score.
+8. The server deletes the recording, including on errors, and returns JSON with numbers, statuses and chart
+   data.
+9. The app shows the result and saves history (numbers and statuses only) to Supabase. When offline, a local
+   queue holds the data and syncs later.
 
-Sebagian teman Tuli dan tunarungu memilih berlatih bicara, misalnya untuk berkomunikasi dalam situasi darurat.
-Latihan yang lazim bergantung pada umpan balik pendengaran: guru atau terapis mengatakan apakah bunyi sudah
-tepat, dan pengguna membandingkan bunyi yang ia dengar. Di antara pertemuan, pengguna berlatih tanpa umpan balik
-yang bisa ia amati sendiri. Terapis wicara juga tidak tersedia merata.
+Calibration is optional. From Settings, the user can record a resting mouth and the vowels a, i and u so scoring
+adapts to their face and voice. Without calibration, the server uses population defaults.
 
-Rekan Wicara mengganti umpan balik pendengaran dengan umpan balik visual yang bisa diamati sendiri: bentuk bibir
-dibandingkan dengan bentuk target, dan ciri suara ditampilkan sebagai grafik dan status.
-
-**Target pengguna**
-
-- Teman Tuli dan tunarungu yang **memilih** berlatih bicara, berlatih mandiri di antara pertemuan dengan guru atau terapis.
-- Pendamping (keluarga, guru) yang menyiapkan kata latihan dan mengatur akun serta PIN.
-
-**Dampak sosial.** Aplikasi menyediakan latihan berulang, terjangkau, dan bisa dilakukan di rumah. Aplikasi
-tidak mengklaim menggantikan tenaga profesional dan tidak memberi diagnosis.
-
-## 3. Solusi dan fitur utama
-
-- **Latihan empat langkah.** Lihat contoh, Tiru (rekam), Menganalisis, Hasil. Satu instruksi per layar, teks pendek.
-- **Level 1: vokal a, i, u, e, o.** Dinilai dari bentuk bibir (MediaPipe), ciri suara (Parselmouth/Praat), dan bunyi yang terucap (Wav2Vec2).
-- **Level 2 dan 3: Kata Penting.** Delapan kata sehari-hari (TOLONG, POLISI, API, SAKIT, OBAT, ALAMAT, MAKAN, HAUS) beserta suku katanya.
-  Ucapan dikenali Wav2Vec2 dan dibandingkan dengan teks target.
-- **Dua indikator terpisah dan tiga status.** *Sesuai*, *Mendekati* (hanya Level 1), *Belum sesuai*. Tanpa skor angka. Status selalu warna + ikon + teks.
-- **Hasil yang bisa dibandingkan.** Level 1 menampilkan "Cermin bibir" (bentuk target dan milik pengguna pada grafik yang sama), "Peta vokal", dan grafik kekerasan suara.
-- **Instruksi bertahap.** Cara mengucapkan dipecah menjadi langkah pendek, satu kartu per langkah, dengan video contoh.
-- **Mode Pendamping.** Setelah memasukkan PIN, pendamping menambah, mengubah, dan menghapus kata latihan sendiri (video, instruksi, suku kata). Instruksi bisa disarankan oleh LLM lalu diedit.
-- **Kalibrasi (opsional).** Dari Pengaturan, pengguna bisa merekam posisi bibir diam dan vokal a, i, u agar penilaian menyesuaikan
-  wajah dan suaranya. Tanpa kalibrasi, server memakai nilai rata-rata populasi.
-- **Akun dan kemajuan.** Masuk dengan email dan kata sandi; riwayat dan kemajuan numerik tersimpan di Supabase, antrean lokal menahan data saat koneksi putus.
-- **Aksesibilitas sebagai syarat.** Teks ≥ 15, target sentuh ≥ 48 dp, kontras diukur, mengikuti pengaturan Reduce Motion, tidak ada bunyi beep, getar bisa dimatikan.
-- **Privasi.** Rekaman latihan dihapus segera setelah dianalisis, termasuk saat galat. Log hanya berisi angka dan kode status. Wajah hanya dipakai untuk geometri mulut; tidak ada pengenalan identitas.
-
-## 4. Teknologi
-
-| Lapisan | Teknologi |
-|---|---|
-| Aplikasi | React Native 0.88, Expo SDK 58 (Expo Go), TypeScript strict, expo-router, expo-camera, expo-video, react-native-svg, expo-haptics, expo-secure-store |
-| Server | Python 3.11, FastAPI, Uvicorn, Pydantic, NumPy, SciPy, SoundFile |
-| Analisis wajah | MediaPipe Face Landmarker (Tasks API) |
-| Analisis suara | praat-parselmouth (Praat) |
-| Pengenalan ucapan | Wav2Vec2 (Hugging Face Transformers, PyTorch CPU) di venv terpisah |
-| Media | FFmpeg dan ffprobe |
-| Data dan akun | Supabase: Auth (email/password), Postgres dengan RLS, Storage (video contoh) |
-| Pengujian dan mutu | pytest, Ruff, Jest, Testing Library, ESLint, TypeScript |
-| Desain | Figma; font Inter dan Playfair Display |
-
-## 5. Arsitektur dan alur data
+In companion mode, the companion can add, edit and delete custom words with their own video (up to 50 MB and
+120 seconds), syllables (up to 6) and instructions (up to 5 steps). Instructions can be drafted by Google Gemini
+and edited before saving. The PIN locks for 30 seconds after 5 wrong tries, and the companion session ends after
+5 minutes without a touch.
 
 ```mermaid
 flowchart LR
-    subgraph HP["HP (Expo Go)"]
-        UI["Antarmuka dan kamera"]
-        Q["Antrean lokal<br/>(AsyncStorage)"]
-        PIN["PIN Pendamping<br/>(SecureStore)"]
+    subgraph Phone["Phone (Expo Go)"]
+        UI["UI and camera"]
+        Q["Offline queue<br/>(AsyncStorage)"]
+        PIN["Companion PIN<br/>(SecureStore)"]
     end
 
-    subgraph Laptop["Server lokal (FastAPI)"]
-        API["API v1 dan v2"]
-        FF["FFmpeg<br/>audio dan frame"]
-        MP["MediaPipe<br/>geometri mulut"]
-        PM["Parselmouth<br/>ciri suara"]
-        W2V["Wav2Vec2<br/>(venv terpisah)"]
-        RU["Aturan berambang<br/>thresholds.yaml"]
-        CAL[("Kalibrasi<br/>angka saja")]
+    subgraph Laptop["Local server (FastAPI)"]
+        API["API v1 and v2"]
+        FF["FFmpeg<br/>audio and frames"]
+        MP["MediaPipe<br/>mouth geometry"]
+        PM["Parselmouth<br/>voice features"]
+        W2V["Wav2Vec2<br/>(separate venv)"]
+        RU["Threshold rules<br/>thresholds.yaml"]
+        CAL[("Calibration<br/>numbers only")]
     end
 
     subgraph Cloud["Supabase"]
         AUTH["Auth"]
-        DB[("Postgres + RLS<br/>profil, riwayat, kemajuan,<br/>kata Pendamping")]
-        ST[("Storage<br/>video contoh")]
+        DB[("Postgres + RLS<br/>profile, history, progress,<br/>companion words")]
+        ST[("Storage<br/>model videos")]
     end
 
-    LLM["Google Gemini<br/>(opsional)"]
+    LLM["Google Gemini<br/>(optional)"]
 
     UI -- "video + audio" --> API
     API --> FF --> MP & PM & W2V
     MP & PM & W2V --> RU
-    RU -- "JSON angka dan status" --> UI
+    RU -- "JSON numbers and status" --> UI
     API <--> CAL
-    UI <-- "login, riwayat, kata" --> AUTH & DB
-    UI -- "URL bertanda tangan" --> ST
-    Q -. "sinkron saat online" .-> DB
-    API -- "teks target saja" --> LLM
-    API -- "verifikasi token" --> AUTH
+    UI <-- "sign-in, history, words" --> AUTH & DB
+    UI -- "signed URL" --> ST
+    Q -. "sync when online" .-> DB
+    API -- "target text only" --> LLM
+    API -- "token check" --> AUTH
 ```
 
-**Alur satu latihan**
+### What is stored
 
-1. HP merekam video+audio 2–3 detik dan mengirimnya ke `POST /v2/analyze` bersama token akun.
-2. Server memverifikasi token, menyimpan rekaman ke direktori sementara, lalu FFmpeg mengambil audio WAV 16 kHz dan frame.
-3. Pemeriksaan kualitas (wajah terlihat, ada suara, durasi). Bila gagal, respons `retry` dengan petunjuk.
-4. MediaPipe menghitung kontur dan bukaan bibir; Parselmouth menghitung intensitas, nada, dan formant; Wav2Vec2 menuliskan ucapan.
-5. Aturan berambang (ambang di `server/app/config/thresholds.yaml`, disesuaikan dengan kalibrasi pengguna) menghasilkan status Bibir, Suara, dan satu petunjuk.
-6. Rekaman dihapus. Server mengembalikan JSON berisi angka, status, dan data grafik.
-7. Aplikasi menampilkan hasil dan menyimpan riwayat (hanya angka dan status) ke Supabase, atau ke antrean lokal bila offline.
-
-**Data yang disimpan**
-
-| Data | Lokasi | Catatan |
+| Data | Where | Notes |
 |---|---|---|
-| Rekaman latihan | tidak disimpan | dihapus setelah analisis, termasuk saat galat |
-| Angka kalibrasi | `DATA_DIR/calibration` di server | angka saja |
-| Profil, riwayat, kemajuan | Supabase Postgres | RLS per `auth.uid()`; hanya angka dan status |
-| Kata dan video Pendamping | Supabase Postgres dan Storage | terikat pemilik akun |
-| PIN Pendamping | SecureStore di HP | tidak dikirim ke server |
-| Dataset pengembangan | `data/` lokal | persetujuan tertulis penutur, tidak di-commit, tidak diunggah ke cloud publik |
+| Practice recordings | Not stored | Deleted after analysis, including on errors |
+| Calibration numbers | `DATA_DIR/calibration` on the server | Numbers only |
+| Profile, history, progress | Supabase Postgres | Row-level security per `auth.uid()`; numbers and statuses only |
+| Companion words and videos | Supabase Postgres and Storage | Tied to the account owner |
+| Companion PIN | SecureStore on the phone | Never sent to the server |
+| Development dataset | Local `data/` folder | Recorded with written consent; not committed |
 
-## 6. Instalasi lokal
+Server logs contain only method, route template, status code and duration. The face is used only for mouth
+geometry. There is no face recognition.
 
-### Prasyarat
+## Getting started
 
-Git, Python 3.11, FFmpeg dan ffprobe di `PATH`, Node.js 22.13 atau lebih baru, serta HP dengan Expo Go
-untuk SDK 58. HP dan laptop harus berada di jaringan yang sama. Perintah di bawah memakai PowerShell;
-`npm.cmd` dan `npx.cmd` menghindari blokir skrip `.ps1`.
+### Prerequisites
+
+- Python 3.11 (pinned in `server/.python-version` and `server/pyproject.toml`)
+- FFmpeg and ffprobe on `PATH`
+- Node.js 22.13 or newer
+- A phone with Expo Go for SDK 58, on the same Wi-Fi network as the laptop
+- A Supabase project, unless you use mock mode (see [Trying it without Supabase](#trying-it-without-supabase))
+
+The commands below use Windows PowerShell, which is the setup the team tested. `npm.cmd` and `npx.cmd` avoid
+the PowerShell `.ps1` script policy. macOS and Linux commands for the server are in
+[server/README.md](server/README.md).
 
 ```powershell
 py -3.11 --version
@@ -167,7 +126,7 @@ ffprobe -version
 node --version
 ```
 
-### Server
+### 1. Server
 
 ```powershell
 cd server
@@ -177,14 +136,14 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 .venv/Scripts/python.exe scripts/download_models.py
 ```
 
-Skrip terakhir mengunduh model Face Landmarker (tidak ada di Git). SHA-256 unduhan yang diuji:
-`64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`. Bandingkan dengan keluaran skrip karena URL
-sumber memakai `latest`.
+The last script downloads the MediaPipe Face Landmarker model, which is not in Git. The source URL uses
+`latest`, so compare the printed SHA-256 with the one the team tested:
+`64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`.
 
-### Wav2Vec2 (venv terpisah)
+### 2. Wav2Vec2
 
-Penilaian Level 1 dan Kata Penting memerlukan Wav2Vec2. Lingkungan ini terpisah dari `server/.venv`
-dan **tidak boleh** dipasang ke dalamnya. Dari root repositori:
+Scoring for Level 1 and the eight words needs Wav2Vec2. It runs in its own virtual environment. Do not install
+it into `server/.venv`. From the repository root:
 
 ```powershell
 py -3.11 -m venv ml/wav2vec2/.venv
@@ -192,50 +151,53 @@ ml/wav2vec2/.venv/Scripts/python.exe -m pip install -r ml/requirements-wav2vec2.
 ml/wav2vec2/.venv/Scripts/python.exe -B ml/tools/download_wav2vec2.py
 ```
 
-Unduhan berukuran sekitar 1,2 GB dan diverifikasi dengan SHA-256. Setelah itu inferensi berjalan offline di CPU.
-Tanpa langkah ini server mengembalikan galat `wav2vec2_unavailable` untuk penilaian v2. Server memanggil
-`ml/wav2vec2/.venv/Scripts/python.exe` lewat path relatif repositori, jadi jangan memindahkan folder ini.
-Satu penilaian memuat model ulang (sekitar 8 detik di laptop uji), masih di bawah batas 60 detik.
+The download is about 1.2 GB and is checked with SHA-256. After that, inference runs offline on the CPU. The
+server calls this interpreter by its path inside the repository, so do not move the folder. Without it,
+`/v2/analyze` returns `wav2vec2_unavailable`.
 
-### Saran instruksi AI (opsional)
+### 3. Supabase
 
-Tombol "Buat dengan AI" di layar kata Pendamping memakai Google Gemini lewat endpoint kompatibel Chat Completions.
-Buat kunci API di Google AI Studio, lalu isi `server/.env`:
+1. Create a Supabase project and enable the Email provider.
+2. Run [docs/supabase/schema.sql](docs/supabase/schema.sql) in the SQL Editor, then
+   [custom_words_manual.proposed.sql](docs/supabase/custom_words_manual.proposed.sql) for companion words and
+   [tutorial_default_read_policy.proposed.sql](docs/supabase/tutorial_default_read_policy.proposed.sql) for
+   the default model videos.
+3. Create a private bucket named `rekan-wicara-tutorials` and upload the model videos under `default/...`.
+   See [docs/SPEC.md](docs/SPEC.md) section 5 and [docs/supabase/AUTH.md](docs/supabase/AUTH.md).
+4. Put the project URL and anon key in `app/.env` and `server/.env`. The service-role key goes only in
+   `server/.env`.
+
+### 4. AI instruction drafts (optional)
+
+The "Buat dengan AI" button on the companion word screen calls Google Gemini through its Chat
+Completions-compatible endpoint. Create a key in Google AI Studio and set:
 
 ```dotenv
 LLM_API_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
-LLM_API_KEY=<kunci dari Google AI Studio>
+LLM_API_KEY=<your key>
 LLM_MODEL=gemini-3.5-flash-lite
 ```
 
-Model ini yang diuji tim pada 14 November 2026 (sekitar 1–2 detik per saran). Google bisa menghentikan model lama;
-bila itu terjadi, ganti `LLM_MODEL` dengan model *flash* yang tersedia. Prompt sistem ada di
-[server/app/content/instruction_prompt.txt](server/app/content/instruction_prompt.txt) dan bisa disunting tanpa mengubah kode.
-Tanpa ketiga variabel ini, tombol AI menampilkan "Instruksi belum bisa dibuat"; fitur lain tidak terpengaruh.
+The team tested this model on 14 November 2026. If Google retires it, switch to another available flash model.
+The system prompt lives in [server/app/content/instruction_prompt.txt](server/app/content/instruction_prompt.txt)
+and can be edited without code changes. Only the target word or syllable is sent to Gemini, never recordings.
+Without these variables the endpoint returns `AI_UNAVAILABLE` and everything else keeps working.
 
-### Server: menjalankan
+### 5. Run the server
 
 ```powershell
 cd server
 .venv/Scripts/python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log
 ```
 
-Buka `http://<IP-laptop>:8000/v1/health` dari browser HP. Respons harus berupa JSON dengan `mock_mode: false`.
-IPv4 Wi-Fi laptop dilihat dengan `ipconfig`. Variabel shell mengalahkan `.env`, jadi pastikan terminal tidak
-mewarisi `DEBUG` atau `MOCK_MODE` dari sesi lain. Server membaca `server/.env` hanya saat dijalankan
-(`--reload` tidak memantau `.env`), jadi **jalankan ulang server setiap kali `.env` diubah**.
+Find the laptop's Wi-Fi IPv4 address with `ipconfig`, then open `http://<laptop-ip>:8000/v1/health` in the
+phone's browser. The JSON should show `mock_mode: false`. Interactive API docs are at `/docs`.
 
-### Supabase
+The server reads `server/.env` only at startup, and `--reload` does not watch it, so restart the server after
+every change. Shell variables override `.env`, so make sure the terminal has not inherited `DEBUG` or
+`MOCK_MODE` from another session.
 
-1. Buat proyek Supabase dan aktifkan penyedia **Email**.
-2. Jalankan [docs/supabase/schema.sql](docs/supabase/schema.sql) di SQL Editor. Tabel kata Pendamping memakai
-   [custom_words_manual.proposed.sql](docs/supabase/custom_words_manual.proposed.sql) dan kebijakan baca video bawaan
-   memakai [tutorial_default_read_policy.proposed.sql](docs/supabase/tutorial_default_read_policy.proposed.sql).
-3. Buat bucket privat `rekan-wicara-tutorials` dan unggah video contoh dengan path `default/...`
-   (lihat [docs/SPEC.md](docs/SPEC.md) §5 dan [docs/supabase/AUTH.md](docs/supabase/AUTH.md)).
-4. Isi URL dan anon key di `app/.env` serta `server/.env`. Service-role key hanya boleh ada di `server/.env`.
-
-### Aplikasi
+### 6. Run the app
 
 ```powershell
 cd app
@@ -245,165 +207,171 @@ npx.cmd expo login --no-browser
 npx.cmd expo start -c --lan --go
 ```
 
-Isi `app/.env` (lihat bagian 7), masuk ke akun Expo yang sama di CLI dan Expo Go, lalu pindai QR atau buka
-`exp://<IP-laptop>:8081`. Izinkan kamera, mikrofon, dan jaringan lokal. Jalankan Metro dengan `-c` setiap kali
-`.env` berubah. Jika koneksi gagal, periksa IP terbaru dan izin Windows Firewall untuk port 8000 dan 8081
-(izinkan jaringan Private; jangan mematikan firewall).
+Sign in to the same Expo account in the CLI and in Expo Go, then scan the QR code or open
+`exp://<laptop-ip>:8081`. Allow camera, microphone and local network access. Restart Metro with `-c` after
+every `.env` change. If the phone cannot connect, check that the IP has not changed and that Windows Firewall
+allows ports 8000 and 8081 on Private networks. Do not turn the firewall off.
 
-## 7. Variabel lingkungan
+### Environment variables
 
-Contoh lengkap dengan komentar ada di [app/.env.example](app/.env.example) dan [server/.env.example](server/.env.example).
-Berkas `.env` tidak di-commit.
+Commented examples are in [app/.env.example](app/.env.example) and [server/.env.example](server/.env.example).
+`.env` files are not committed.
 
-### `app/.env`
+`app/.env`. Every `EXPO_PUBLIC_*` value is bundled into the app, so put only public values here.
 
-Semua variabel `EXPO_PUBLIC_*` ikut terbundel ke aplikasi, jadi hanya nilai publik yang boleh diisi.
-
-| Variabel | Bawaan | Keterangan |
+| Variable | Default | Description |
 |---|---|---|
-| `EXPO_PUBLIC_API_URL` | – | Alamat server di jaringan lokal, `http://<IP-laptop>:8000` |
-| `EXPO_PUBLIC_SUPABASE_URL` | kosong | URL proyek Supabase |
-| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | kosong | Anon/publishable key. Dibatasi RLS. Jangan isi service-role key |
-| `EXPO_PUBLIC_USE_MOCK` | `false` | `true`: katalog, akun, dan kata Pendamping dari data contoh di aplikasi. Token tiruan ditolak `/v2/analyze`, jadi pasangkan dengan `EXPO_PUBLIC_ANALYZE_API=mock` |
-| `EXPO_PUBLIC_ANALYZE_API` | `v2` | `v2` memakai `/v2/analyze`; `mock` mengembalikan hasil contoh. `v1` tidak lagi dipakai |
+| `EXPO_PUBLIC_API_URL` | none | Server address on the LAN, `http://<laptop-ip>:8000` |
+| `EXPO_PUBLIC_SUPABASE_URL` | empty | Supabase project URL |
+| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | empty | Anon or publishable key, limited by RLS. Never the service-role key |
+| `EXPO_PUBLIC_USE_MOCK` | `false` | `true` uses bundled sample data for catalog, accounts and companion words |
+| `EXPO_PUBLIC_ANALYZE_API` | `v2` | `v2` calls `/v2/analyze`. `mock` returns sample results. Unknown values fall back to `v2` |
 
-### `server/.env`
+`server/.env`
 
-| Variabel | Bawaan | Keterangan |
+| Variable | Default | Description |
 |---|---|---|
-| `HOST`, `PORT` | `0.0.0.0`, `8000` | Alamat dan port. `0.0.0.0` agar HP di Wi-Fi yang sama bisa menjangkau laptop |
-| `MOCK_MODE` | `false` | `true`: `/v1/analyze` dan `/v1/calibrate` mengembalikan contoh tanpa analisis |
-| `DATASET_MODE` | `false` | `true`: membuka `POST /v1/dataset/upload` untuk sesi perekaman dataset |
-| `DEBUG` | `false` | `true`: membuka endpoint debug dan eksperimen. Jangan aktif saat demo |
-| `DATA_DIR` | `../data` | Folder data lokal (kalibrasi, dataset), relatif terhadap `server/` |
-| `SCORER_MODE` | `rules` | Satu-satunya nilai yang diterima. Wav2Vec2 tidak diatur lewat variabel ini |
-| `ENGINE_VERSION` | `0.1.0` | Versi mesin pada respons dan riwayat |
-| `MAX_UPLOAD_MB` | `15` | Batas ukuran unggahan |
-| `FACE_MODEL_PATH` | `models/face_landmarker.task` | Model MediaPipe, relatif terhadap `server/` |
-| `TMP_DIR` | kosong | Folder sementara per permintaan. Kosong memakai temp sistem. Selalu dihapus |
-| `SUPABASE_URL` | kosong | URL HTTPS proyek. Wajib untuk endpoint v2 |
-| `SUPABASE_ANON_KEY` | kosong | Dipakai server bersama JWT pemanggil agar RLS tetap berlaku |
-| `SUPABASE_SERVICE_ROLE_KEY` | kosong | Hanya untuk penghapusan akun dan unggah video tim. Jangan taruh di aplikasi |
-| `TUTORIAL_UPLOADER_IDS` | `[]` | Larik JSON UUID akun perekam tim. Kosong menolak semua akses produksi tutorial |
-| `LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL` | kosong | Gemini untuk tombol "Buat dengan AI". Contoh teruji: URL `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`, model `gemini-3.5-flash-lite`, kunci dari Google AI Studio (bagian 6). Kosong membuat endpoint mengembalikan `AI_UNAVAILABLE`; fitur lain tidak terpengaruh |
+| `HOST`, `PORT` | `0.0.0.0`, `8000` | Bind address. `0.0.0.0` lets a phone on the same Wi-Fi reach the laptop |
+| `MOCK_MODE` | `false` | `true` makes `/v1/analyze` and `/v1/calibrate` return samples. `/v2/analyze` ignores it |
+| `DATASET_MODE` | `false` | `true` enables `POST /v1/dataset/upload` for dataset recording sessions |
+| `DEBUG` | `false` | `true` enables debug and experiment endpoints. Keep it off for demos |
+| `DATA_DIR` | `../data` | Local data folder (calibration, dataset), relative to `server/` |
+| `SCORER_MODE` | `rules` | The only accepted value. Wav2Vec2 is not controlled here |
+| `ENGINE_VERSION` | `0.1.0` | Engine version reported in responses and history |
+| `MAX_UPLOAD_MB` | `15` | Upload size limit for practice clips |
+| `FACE_MODEL_PATH` | `models/face_landmarker.task` | MediaPipe model, relative to `server/` |
+| `TMP_DIR` | empty | Per-request temp folder. Empty uses the system temp. Always deleted |
+| `SUPABASE_URL` | empty | HTTPS project URL. Required for all `/v2` endpoints |
+| `SUPABASE_ANON_KEY` | empty | Used with the caller's JWT so RLS still applies |
+| `SUPABASE_SERVICE_ROLE_KEY` | empty | Only for account deletion and team video uploads. Never in the app |
+| `TUTORIAL_UPLOADER_IDS` | `[]` | JSON array of team recorder account UUIDs. Empty denies all tutorial uploads |
+| `LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL` | empty | Gemini settings for AI instruction drafts |
 
-## 8. Akun demonstrasi
+### Trying it without Supabase
 
-Aplikasi mewajibkan masuk akun. Tidak ada kredensial bersama yang ditanam di repositori. Ada dua cara mencoba:
-
-**a. Mode contoh (tanpa Supabase dan tanpa Wav2Vec2).** Isi `app/.env`:
+The app requires sign-in, and no shared credentials are committed. To try the interface without Supabase or
+Wav2Vec2, set this in `app/.env`:
 
 ```dotenv
 EXPO_PUBLIC_USE_MOCK=true
 EXPO_PUBLIC_ANALYZE_API=mock
 ```
 
-Kalibrasi (opsional, dari Pengaturan) tetap memanggil server; untuk mencobanya tanpa analisis, jalankan server dengan `MOCK_MODE=true`. Di layar Masuk
-atau Daftar, gunakan email apa pun dan kata sandi apa pun, misalnya `demo@contoh.id`. Kata sandi tidak disimpan. Buat PIN Pendamping empat angka (`1234` ditolak; pakai misalnya `2580`). Hasil latihan berlabel contoh dan
-bukan penilaian sungguhan. Email khusus untuk menguji galat: `salah@contoh.id` (kredensial salah), `dipakai@contoh.id`
-(email terdaftar, saat daftar), `cek@contoh.id` (layar Cek email), `mati@contoh.id` (tanpa koneksi).
+Mock sessions use a fake token that `/v2/analyze` rejects, so both values are needed. Sign in with any email
+and password, for example `demo@contoh.id`. Passwords are not stored. The companion PIN must be four digits
+that are not all the same or in a straight run, so `1234` is rejected and `2580` works. Results are labeled as
+samples and are not real scoring. Calibration still calls the server, so run it with `MOCK_MODE=true` to try
+calibration without analysis.
 
-**b. Penilaian sungguhan.** Siapkan Supabase (bagian 6), lalu daftar lewat layar **Buat akun** dengan email milik sendiri.
-Bila konfirmasi email aktif, buka tautan di email sebelum masuk. Isi `EXPO_PUBLIC_USE_MOCK=false` dan
-`EXPO_PUBLIC_ANALYZE_API=v2`.
+These emails trigger error states: `salah@contoh.id` (wrong credentials), `dipakai@contoh.id` (email already
+registered, on sign-up), `cek@contoh.id` (check-your-email screen), `mati@contoh.id` (no connection).
 
-## 9. Pengujian
+For real scoring, set up Supabase, create an account from the sign-up screen with your own email, and set
+`EXPO_PUBLIC_USE_MOCK=false` and `EXPO_PUBLIC_ANALYZE_API=v2`.
+
+## Development
+
+Server, from `server/`:
 
 ```powershell
-# dari server/
 .venv/Scripts/python.exe -m pytest -q
 .venv/Scripts/python.exe -m ruff check app tests ../ml
 .venv/Scripts/python.exe -m ruff format --check app tests ../ml
-
-# dari app/
-npm.cmd test
-npm.cmd run typecheck
-npx.cmd expo lint
 ```
 
-Tes ML berjalan di pytest server dengan data sintetis. Dataset rekaman tidak diperlukan untuk menjalankan aplikasi
-maupun tes.
+App, from `app/`:
 
-## 10. Hasil dan keterbatasan
+```powershell
+npm.cmd test
+npm.cmd run typecheck
+npm.cmd run lint
+```
 
-Evaluasi *leave-one-speaker-out* untuk penilai berbasis aturan (bibir dan suara), 81 klip dari 3 anggota tim,
-seluruhnya iPhone di satu ruangan:
+Notes on tests:
 
-| Pengukuran | Hasil | Target |
-|---|---|---|
-| Bibir rapat | 56/60 (93%) | ≥ 90% |
-| Suara saat bibir rapat | 43/50 (86%) | ≥ 80% |
-| Vokal a/i/u | 19/23 (83%) | ≥ 85%, belum tercapai |
-| Status kata | 12/22 (55%) | ≥ 80%, belum tercapai |
-| Waktu proses server (p90) | 984 ms | ≤ 5 s |
+- Server tests need FFmpeg on `PATH`, because video fixtures are generated during the run.
+- Tests marked `requires_model` use the real MediaPipe model and are skipped if
+  `server/models/face_landmarker.task` has not been downloaded. Add `-rs` to see skip reasons, or run only those
+  tests with `pytest -m requires_model`.
+- ML tests run inside the server test suite on synthetic data. The recorded dataset is not needed to run the
+  app or the tests.
+- There is no build step for release. The app targets Expo Go; no APK or IPA is built.
 
-Angka ini adalah bukti awal pada penutur dewasa non-Tuli, **bukan akurasi pada pengguna sasaran**. Hal yang belum dilakukan:
+## Project structure
 
-- Belum diuji dengan penutur Tuli, anak-anak, atau kamera Android.
-- Penilaian Wav2Vec2 (Level 1 dan Kata Penting) belum dievaluasi dengan penutur Tuli. Model berasal dari data penutur dengar, jadi
-  ucapan penutur Tuli mungkin dinilai berbeda dari yang dimaksud.
-- Pembedaan p/b dan penilaian kata masih lemah pada evaluasi aturan.
-- Vokal e dan o ditambahkan belakangan dan belum masuk evaluasi di atas.
-- Baris "Status kata" diukur pada kata m/p/b (mama, papa, dan lainnya) dengan penilai aturan. Kata itu tidak lagi
-  ada di aplikasi; delapan Kata Penting dinilai Wav2Vec2 dan **belum dievaluasi** dengan rekaman.
-- Antarmuka terbaru belum diuji di perangkat untuk skala teks 200%, layar 360 dp, dan pembaca layar.
-- Petunjuk, gambar bibir, dan instruksi bawaan belum ditinjau ahli terapi wicara.
-
-Rincian ada di [EVAL_REPORT.md](docs/EVAL_REPORT.md) dan [MODEL_CARD.md](docs/MODEL_CARD.md).
-
-## 11. Model dan layanan AI di dalam produk
-
-| Model / layanan | Modul yang memakainya | Fungsi | Data masuk dan keluar | Catatan |
-|---|---|---|---|---|
-| **MediaPipe Face Landmarker** (Google, `face_landmarker.task` float16) | `server/app/pipeline/face.py`, `lips.py`, `features.py`; ekstraksi di `media.py` | 478 titik wajah dan blendshape per frame untuk mengukur bukaan dan bentuk bibir | Frame dari rekaman (diproses lokal di server) → angka geometri | Model pralatih, tidak dilatih ulang. Apache-2.0. Tidak ada pengenalan identitas |
-| **Wav2Vec2** [`Wikidepia/wav2vec2-xls-r-300m-indonesian`](https://huggingface.co/Wikidepia/wav2vec2-xls-r-300m-indonesian), revisi `8a9d507f…` | `ml/tools/wav2vec2_poc.py` (dipanggil `server/app/api/v1/wav2vec2.py`); dipakai `server/app/api/v2/analysis.py`, `vowels.py`, `server/app/pipeline/combined.py`, `text_match.py` | Mengubah ucapan menjadi teks (greedy CTC, tanpa model bahasa) untuk dibandingkan dengan teks target | Audio WAV 16 kHz (lokal, CPU) → teks | Apache-2.0. Berjalan offline di server, rekaman tidak dikirim ke Hugging Face. Bobot diverifikasi SHA-256. Tidak ada fine-tuning oleh tim. Dokumentasi: [WAV2VEC2_POC.md](docs/WAV2VEC2_POC.md) |
-| **Praat melalui Parselmouth** | `server/app/pipeline/audio.py`, `features.py` | Bukan model pembelajaran mesin; algoritma pengukur intensitas, nada, dan formant | Audio → angka | GPL-3.0-or-later |
-| **Google Gemini** (`gemini-3.5-flash-lite`, lewat endpoint kompatibel Chat Completions; dikonfigurasi dengan `LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL`) | `server/app/api/v2/instructions.py` (`POST /v2/instructions/generate`) dengan prompt di `server/app/content/instruction_prompt.txt`; tombol "Buat dengan AI" di layar kata Pendamping | Menyarankan instruksi pengucapan bertahap (satu langkah per baris) dari bank bentuk huruf dan kaidah pemenggalan PUEBI | Hanya teks target (kata atau suku kata) dan kata induk → teks saran | Layanan cloud Google. Tidak ada rekaman atau data pengguna yang dikirim. Saran selalu ditinjau dan bisa diedit pendamping sebelum disimpan. Prompt sistem melarang klaim medis dan kata yang dilarang produk; keluaran divalidasi server. Kunci API hanya ada di server |
-| **Aturan berambang** | `server/app/pipeline/rules.py`, `hints.py`, `server/app/config/thresholds.yaml` | Menentukan status Sesuai / Mendekati / Belum sesuai dan petunjuk | Angka fitur → status | Buatan tim, bukan model AI. Ambang disetel dari data tim (3 perekam, maksimal 100 video) |
-
-Tim tidak melatih atau menyempurnakan model apa pun. Data rekaman tim hanya dipakai untuk menyetel ambang dan menguji.
-Logo, ikon, dan gambar bibir dibuat oleh tim di Figma. Video contoh Kata Penting dan vokal direkam langsung oleh tim.
-
-## 12. Atribusi pihak ketiga
-
-Daftar lengkap dengan versi, lisensi, dan tautan sumber ada di [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md). Ringkasan:
-
-| Komponen | Lisensi | Dipakai untuk |
-|---|---|---|
-| [MediaPipe](https://github.com/google-ai-edge/mediapipe) dan model Face Landmarker | Apache-2.0 | Landmark wajah |
-| [Wav2Vec2 XLS-R 300M Indonesia](https://huggingface.co/Wikidepia/wav2vec2-xls-r-300m-indonesian) (Wikidepia), turunan dari [XLS-R](https://huggingface.co/facebook/wav2vec2-xls-r-300m) (Meta AI) | Apache-2.0 | Pengenalan ucapan |
-| [Hugging Face Transformers](https://github.com/huggingface/transformers), [PyTorch](https://github.com/pytorch/pytorch) | Apache-2.0, BSD-3-Clause | Menjalankan Wav2Vec2 |
-| [Parselmouth](https://github.com/YannickJadoul/Parselmouth) dan [Praat](https://www.fon.hum.uva.nl/praat/) | GPL-3.0-or-later | Analisis suara |
-| [FFmpeg](https://ffmpeg.org) (binary sistem, tidak dibundel) | LGPL-2.1+ atau GPL sesuai build | Pemrosesan media |
-| [FastAPI](https://github.com/fastapi/fastapi), Uvicorn, Pydantic, NumPy, SciPy, SoundFile, PyYAML, OpenCV | MIT, BSD, Apache-2.0 | Server dan numerik |
-| [Google Gemini API](https://ai.google.dev/gemini-api/terms) | Layanan; tunduk pada ketentuan Google | Saran instruksi pengucapan |
-| [Supabase](https://supabase.com) dan `@supabase/supabase-js` | Apache-2.0 (layanan), MIT (SDK) | Auth, database, Storage |
-| [React Native](https://github.com/facebook/react-native), [Expo](https://github.com/expo/expo), expo-router, react-native-svg, dan modul Expo lain | MIT | Aplikasi |
-| [@expo/vector-icons](https://github.com/expo/vector-icons) (Ionicons) | MIT untuk kode; font ikon berlisensi sendiri | Ikon antarmuka |
-| [Inter](https://github.com/rsms/inter) dan [Playfair Display](https://github.com/clauswilke/PlayfairDisplay) | SIL OFL 1.1 | Font |
-| Pytest, Ruff, Jest, Testing Library, ESLint, TypeScript | MIT, Apache-2.0 | Pengujian dan mutu kode |
-
-Aset orisinal tim: logo, ikon aplikasi, dan gambar bibir (digambar di Figma, tersimpan sebagai SVG/PNG di `app/`). Video contoh
-Kata Penting dan vokal direkam tim sendiri. Inspirasi tata letak (struktur dan suasana) dari karya desain publik hanya sebatas
-referensi; tidak ada kode atau aset yang disalin.
-
-## 13. Struktur repositori dan dokumen
-
-| Folder | Isi |
+| Folder | Contents |
 |---|---|
-| `app/` | Aplikasi Expo (React Native, TypeScript strict, expo-router) |
-| `server/` | Server FastAPI dan pipeline analisis di `server/app/pipeline` |
-| `ml/` | Skrip dataset, pelabelan, penyetelan ambang, evaluasi, dan alat Wav2Vec2; memakai ulang pipeline server |
-| `docs/` | Spesifikasi, desain, kontrak, laporan evaluasi, model card, skema Supabase |
-| `data/` | Data pengembangan lokal. Tidak di-commit |
-| `media/` | Tempat video contoh lokal (berkas video tidak di-commit) |
+| `app/` | Expo app (React Native 0.88, Expo SDK 58, TypeScript strict, expo-router) |
+| `server/` | FastAPI server. The analysis pipeline is in `server/app/pipeline` |
+| `ml/` | Dataset, labeling, threshold tuning, evaluation and Wav2Vec2 tools. Reuses the server pipeline |
+| `docs/` | Spec, design, evaluation report, model card, third-party list, Supabase schema |
+| `media/` | Placeholder folders for local model videos (video files are not committed) |
+| `data/` | Local development data. Not committed |
 
-Dokumen utama: [SPEC.md](docs/SPEC.md) (kontrak API di §5) · [design.md](docs/design.md) · [EVAL_REPORT.md](docs/EVAL_REPORT.md) ·
-[MODEL_CARD.md](docs/MODEL_CARD.md) · [THIRD_PARTY.md](docs/THIRD_PARTY.md) ·
-[AUTH.md](docs/supabase/AUTH.md) · [server/README.md](server/README.md) · [app/README.md](app/README.md)
+Key documents: [SPEC.md](docs/SPEC.md) (API contract in section 5), [design.md](docs/design.md),
+[EVAL_REPORT.md](docs/EVAL_REPORT.md), [MODEL_CARD.md](docs/MODEL_CARD.md),
+[THIRD_PARTY.md](docs/THIRD_PARTY.md), [AUTH.md](docs/supabase/AUTH.md), [server/README.md](server/README.md),
+[app/README.md](app/README.md).
 
-## 14. Lisensi
+### Team
 
-Kode milik tim dirilis di bawah [Lisensi MIT](LICENSE). Komponen pihak ketiga tetap memakai lisensi masing-masing,
-termasuk ketentuan GPL pada Parselmouth/Praat dan lisensi build FFmpeg yang dipakai. Lisensi MIT di repositori ini
-tidak menggantikannya.
+| Member | Area | Work |
+|---|---|---|
+| Rico Aldy Kusuma | Frontend and scoring pipeline | UI design in Figma and its Expo implementation; design system and accessibility; lip and voice scoring (lip landmarks, acoustic features, calibration, segmentation, threshold rules, hints); dataset, threshold tuning and evaluation tools; frontend integration with API v2; documentation |
+| Steven Jonathan Sihombing | Backend and data | API v2 (catalog, scoring, instructions); authentication and account deletion; Supabase persistence and RLS; companion words CRUD; model videos in Storage; Wav2Vec2 integration and the LLM instruction generator |
+| Muhammad Helmi Abdulbaqi | App foundation and media | Initial Expo app scaffold; video and audio recording and upload; team dataset collection tool; early media pipeline (FFmpeg, recording quality checks, face feature extraction) |
+
+Cross-role work such as recording and cross-labeling the dataset was shared by all three members.
+
+### Models and services
+
+| Model or service | Used for | Notes |
+|---|---|---|
+| MediaPipe Face Landmarker (`face_landmarker.task`, float16) | 478 face landmarks and blendshapes per frame to measure lip opening and shape | Pretrained, Apache-2.0. Runs locally on the server |
+| Wav2Vec2 [`Wikidepia/wav2vec2-xls-r-300m-indonesian`](https://huggingface.co/Wikidepia/wav2vec2-xls-r-300m-indonesian) | Speech to text (greedy CTC, no language model) to compare with the target text | Apache-2.0. Runs offline on the CPU. Details in [WAV2VEC2_POC.md](docs/WAV2VEC2_POC.md) |
+| Praat through Parselmouth | Intensity, pitch and formant measurement | Signal processing, not machine learning. GPL-3.0-or-later |
+| Google Gemini (`gemini-3.5-flash-lite`) | Drafts step-by-step pronunciation instructions for companion words | Receives only the target text. Output is validated by the server and reviewed by the companion |
+| Threshold rules (`rules.py`, `hints.py`, `thresholds.yaml`) | Status and hint for Lips and Voice | Written by the team. Thresholds tuned on team recordings |
+
+The team did not train or fine-tune any model. Team recordings were used only to tune thresholds and to test.
+The full list of third-party components, versions and licenses is in [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).
+
+## Evaluation
+
+Leave-one-speaker-out evaluation of the rule-based lip and voice scorer, on 81 clips from 3 team members, all
+recorded on iPhones in one quiet room:
+
+| Measure | Result | Target |
+|---|---|---|
+| Closed lips detected | 56/60 (93%) | 90% or more |
+| Voiced vs silent with closed lips | 43/50 (86%) | 80% or more |
+| Vowels a, i, u | 19/23 (83%) | 85% or more, not met |
+| Word status | 12/22 (55%) | 80% or more, not met |
+| Server processing time, p90 | 984 ms | 5 s or less |
+
+These numbers are early evidence from hearing adult speakers. They are not accuracy figures for the target
+users. Details are in [EVAL_REPORT.md](docs/EVAL_REPORT.md) and [MODEL_CARD.md](docs/MODEL_CARD.md).
+
+## Known limitations
+
+- Not tested with Deaf speakers, children or Android cameras.
+- Wav2Vec2 scoring (Level 1 and the eight words) has not been evaluated with Deaf speakers. The model was
+  trained on hearing speakers, so Deaf speech may be judged differently from what was intended.
+- The eight words are scored by Wav2Vec2 and have not been evaluated with recordings. The word status row
+  above measured older m/p/b words (mama, papa and others) with the rule scorer; those words are no longer in
+  the app.
+- Telling p from b, and word scoring in general, are still weak in the rule evaluation.
+- The vowels e and o were added later and are not part of the evaluation above.
+- Each scoring request starts a new Wav2Vec2 process and reloads the model, which took about 8 seconds on the
+  test laptop.
+- The latest UI has not been tested on devices at 200% text size, on 360 dp screens or with screen readers.
+- Hints, lip drawings and default instructions have not been reviewed by a speech therapist.
+- The server runs on a laptop on the local network. There is no hosted deployment, and the phone must be on
+  the same Wi-Fi.
+- Setup and the Wav2Vec2 runtime were tested on Windows only.
+
+## License
+
+The team's code is released under the [MIT License](LICENSE). Third-party components keep their own licenses,
+including the GPL terms of Parselmouth and Praat and the license of the FFmpeg build you install. The MIT
+License in this repository does not replace them.
